@@ -1,0 +1,133 @@
+// Simple API client using Fetch for the City Hall Monitoring System.
+// Stores and reuses the Sanctum API token from localStorage.
+
+export type User = {
+  id: number;
+  name: string;
+  email: string;
+  role: "Admin" | "Encoder" | "Viewer";
+};
+
+export type LoginResponse = {
+  token: string;
+  user: User;
+};
+
+// Get API base URL - supports dynamic configuration for port forwarding
+export function getAPIBaseURL(): string {
+  // First, check for environment variable
+  if (process.env.NEXT_PUBLIC_API_BASE_URL_URL) {
+    return process.env.NEXT_PUBLIC_API_BASE_URL_URL;
+  }
+
+  // If running in browser, use the current origin's backend
+  if (typeof window !== "undefined") {
+    // Extract the base URL from the current location
+    const protocol = window.location.protocol;
+    const hostname = window.location.hostname;
+    
+    // For port forwarding scenarios, assume the backend is on the same hostname
+    // but on port 8000 (or use a relative path if they're on the same port)
+    // This is more flexible for VS Code port forwarding
+    
+    // For port forwarding and development, using relative paths is the most reliable way
+    // as it will automatically use the current origin and port.
+    // The Next.js rewrite in next.config.ts handles proxying to the backend.
+    return "/api";
+  }
+
+  // Server-side fallback
+  return "http://localhost:8000/api";
+}
+
+const API_BASE_URL = getAPIBaseURL();
+
+function getAuthToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem("auth_token");
+}
+
+export function setAuthToken(token: string) {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem("auth_token", token);
+}
+
+export function setAuthUser(user: User) {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem("auth_user", JSON.stringify(user));
+}
+
+export function clearAuthToken() {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem("auth_token");
+  window.localStorage.removeItem("auth_user");
+  window.sessionStorage.clear();
+}
+
+async function apiFetch<T>(
+  path: string,
+  options: RequestInit = {},
+  auth = true
+): Promise<T> {
+  const headers = new Headers(options.headers);
+  headers.set("Content-Type", "application/json");
+
+  if (auth) {
+    const token = getAuthToken();
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+  }
+
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (!res.ok) {
+    const errorBody = await res.json().catch(() => ({}));
+    throw new Error(errorBody.message || "API request failed");
+  }
+
+  return res.json();
+}
+
+// Auth endpoints
+export async function login(email: string, password: string): Promise<LoginResponse> {
+  const res = await apiFetch<LoginResponse>(
+    "/auth/login",
+    {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    },
+    false
+  );
+  // Cache user locally to avoid refetching /auth/me on every page
+  setAuthToken(res.token);
+  setAuthUser(res.user);
+  return res;
+}
+
+export async function registerUser(payload: {
+  name: string;
+  email: string;
+  password: string;
+}): Promise<{ message: string }> {
+  return apiFetch<{ message: string }>(
+    "/auth/register",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    false
+  );
+}
+
+export async function fetchMe(): Promise<User> {
+  return apiFetch<User>("/auth/me");
+}
+
+export async function logout(): Promise<void> {
+  await apiFetch("/auth/logout", { method: "POST" });
+  clearAuthToken();
+}
